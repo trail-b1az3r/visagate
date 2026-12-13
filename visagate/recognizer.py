@@ -268,7 +268,18 @@ def _lock_down(path):
         pass
 
 
-def _authenticate_stream(device_path, model_path, threshold, max_attempts, timeout, min_face_size=80):
+def _frame_darkness(gray):
+    """Percentage of pixels in the darkest histogram bucket (Howdy's
+    measure). 100 means an all-black frame."""
+    hist = cv2.calcHist([gray], [0], None, [8], [0, 256])
+    total = float(hist.sum())
+    if total == 0:
+        return 100.0
+    return float(hist.ravel()[0]) / total * 100.0
+
+
+def _authenticate_stream(device_path, model_path, threshold, max_attempts, timeout, min_face_size=80,
+                         dark_threshold=60):
     """Try up to `max_attempts` distinct passes at recognizing a face,
     each given an even slice of `timeout` seconds. Returns as soon as one
     pass matches; gives up (returns False) once attempts are exhausted so
@@ -300,6 +311,10 @@ def _authenticate_stream(device_path, model_path, threshold, max_attempts, timeo
                 if not ok or frame is None:
                     continue
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                # Howdy-style (v0.2.7): skip frames that are too dark to
+                # be worth matching (IR emitter still warming up, etc.).
+                if dark_threshold is not None and _frame_darkness(gray) > dark_threshold:
+                    continue
                 detected = detector.detectMultiScale(
                     gray, 1.2, 5, minSize=(min_face_size, min_face_size)
                 )
@@ -321,7 +336,7 @@ def _authenticate_stream(device_path, model_path, threshold, max_attempts, timeo
     return False, best_conf, detected_any
 
 
-def _combine_results(stream_results, require_all):
+def _combine_results(stream_results, require_all, allow_missing=False):
     """Generic N-stream version of the "require both to match, but a
     stream that never saw a face doesn't count against you" rule.
 
@@ -343,6 +358,10 @@ def _combine_results(stream_results, require_all):
     excluded = [s["id"] for s in stream_results if not s["detected"]]
     if not considered:
         return False, [], excluded
+    # v0.2.7: with require_all, a stream that saw no face fails closed
+    # unless the user opted in to recognition.allow_missing_stream.
+    if require_all and excluded and not allow_missing:
+        return False, [s["id"] for s in considered], excluded
     if require_all:
         success = all(s["ok"] for s in considered)
     else:
@@ -373,6 +392,7 @@ def authenticate(username, timeout_override=None):
     min_face_size = rec.get("min_face_size", 80)
     timeout_seconds = timeout_override or rec["timeout_seconds"]
     require_all = rec.get("require_both", True)
+    dark_threshold = rec.get("dark_threshold", 60)
 
     stream_results = []
     rgb_conf = None
@@ -386,6 +406,7 @@ def authenticate(username, timeout_override=None):
             rec["max_attempts"],
             timeout_seconds,
             min_face_size=min_face_size,
+            dark_threshold=dark_threshold,
         )
         stream_results.append({"id": "rgb", "ok": rgb_ok, "conf": rgb_conf, "detected": rgb_detected})
 
@@ -397,6 +418,7 @@ def authenticate(username, timeout_override=None):
             rec["max_attempts"],
             timeout_seconds,
             min_face_size=min_face_size,
+            dark_threshold=dark_threshold,
         )
         stream_results.append({"id": "ir", "ok": ir_ok, "conf": ir_conf, "detected": ir_detected})
 
@@ -412,11 +434,14 @@ def authenticate(username, timeout_override=None):
             rec["max_attempts"],
             timeout_seconds,
             min_face_size=min_face_size,
+            dark_threshold=dark_threshold,
         )
         stream_results.append({"id": cam_id, "ok": e_ok, "conf": e_conf, "detected": e_detected})
         extra_confs[cam_id] = e_conf
 
-    success, considered, excluded = _combine_results(stream_results, require_all)
+    success, considered, excluded = _combine_results(
+        stream_results, require_all, allow_missing=rec.get("allow_missing_stream", False)
+    )
 
     used_single_stream_fallback = None
     if len(stream_results) >= 2 and len(considered) == 1:

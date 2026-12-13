@@ -57,7 +57,7 @@ line in the stack" (i.e. your normal password prompt).
 
 
 ## Install
-```curl -fsSL https://raw.githubusercontent.com/minerofthesoal/visagate/main/get.sh | bash```
+```curl -fsSL https://raw.githubusercontent.com/trail-b1az3r/visagate/main/get.sh | bash```
 
 or
 

@@ -17,10 +17,13 @@ only ever be satisfied by the real account password.
 """
 import fcntl
 import getpass
+import glob
 import hashlib
+import hmac
 import json
 import os
 import subprocess
+import tempfile
 import time
 
 from . import config
@@ -35,8 +38,6 @@ VERIFY_SERVICE_FILE = f"/etc/pam.d/{VERIFY_SERVICE_NAME}"
 # concurrent PAM invocations (sudo + lock screen firing at once). New in
 # v0.2.0.
 LOCKOUT_DIR = "/run/visagate"
-LOCKOUT_STATE_FILE = os.path.join(LOCKOUT_DIR, "lockout.json")
-LOCKOUT_LOCK_FILE = os.path.join(LOCKOUT_DIR, "lockout.lock")
 
 
 def ensure_verify_service():
@@ -99,7 +100,8 @@ def verify_pin(pin):
     if not cfg.get("pin_hash") or not cfg.get("pin_salt"):
         return False
     digest, _ = hash_pin(pin, cfg["pin_salt"])
-    return digest == cfg["pin_hash"]
+    # v0.2.7: constant-time compare.
+    return hmac.compare_digest(digest, cfg["pin_hash"])
 
 
 def confirm_privileged_action(prompt="This action requires confirmation."):
@@ -128,10 +130,39 @@ def confirm_privileged_action(prompt="This action requires confirmation."):
 # ---------------------------------------------------------------------------
 
 
-def _with_lockout_lock(fn):
+# v0.2.7 security fix: lockout state used to be ONE world-writable file
+# (0666 in a 1777 dir), so any local user could reset the failure counter
+# (defeating the lockout) or trip it for everyone. Now each uid that runs
+# visagate-auth keeps its own file, lockout-<uid>.json, written only by
+# that uid (0644, so others can read it). A check only trusts files for
+# root and for the uid it is running as, and only if the file is really
+# owned by that uid, so another local user can neither reset nor trip
+# your cooldown. Opens use O_NOFOLLOW so a planted symlink is refused.
+
+
+def _state_path(uid):
+    return os.path.join(LOCKOUT_DIR, f"lockout-{uid}.json")
+
+
+def _lock_path(uid):
+    return os.path.join(LOCKOUT_DIR, f"lockout-{uid}.lock")
+
+
+def _ensure_lockout_dir():
     os.makedirs(LOCKOUT_DIR, exist_ok=True)
-    fd = os.open(LOCKOUT_LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+    if os.geteuid() == 0:
+        try:
+            os.chmod(LOCKOUT_DIR, 0o1777)
+        except OSError:
+            pass
+
+
+def _with_lockout_lock(fn):
+    _ensure_lockout_dir()
+    fd = os.open(_lock_path(os.geteuid()), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
+        if os.fstat(fd).st_uid != os.geteuid():
+            raise PermissionError("lockout lock file is owned by another user")
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fn()
     finally:
@@ -141,30 +172,44 @@ def _with_lockout_lock(fn):
             os.close(fd)
 
 
-def _load_lockout_state():
+def _read_state_file(uid):
+    """Read lockout-<uid>.json, trusting it only if `uid` owns it."""
     try:
-        with open(LOCKOUT_STATE_FILE) as f:
+        fd = os.open(_state_path(uid), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        if os.fstat(fd).st_uid != uid:
+            return None
+        with os.fdopen(fd, "r") as f:
+            fd = None
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {"failures": 0, "locked_until": 0}
+    except (OSError, ValueError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _load_lockout_state():
+    return _read_state_file(os.geteuid()) or {"failures": 0, "locked_until": 0}
 
 
 def _save_lockout_state(state):
-    os.makedirs(LOCKOUT_DIR, exist_ok=True)
-    tmp = LOCKOUT_STATE_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, LOCKOUT_STATE_FILE)
-    # state on tmpfs must survive a root-triggered enable: root-created
-    # 0o600 files would be unreadable by the unprivileged PAM user (who
-    # owns and runs visagate-auth at the lock screen) and make is_locked_out
-    # trace back to password fallback. Match the 0o1777 idiom in logging_setup.
+    _ensure_lockout_dir()
+    uid = os.geteuid()
+    fd, tmp = tempfile.mkstemp(prefix=f".lockout-{uid}.", dir=LOCKOUT_DIR)
     try:
-        os.chmod(LOCKOUT_DIR, 0o1777)
-        for path in (LOCKOUT_STATE_FILE, LOCKOUT_LOCK_FILE):
-            os.chmod(path, 0o666)
-    except OSError:
-        pass
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, _state_path(uid))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def record_failure():
@@ -191,9 +236,13 @@ def record_success():
 
 
 def is_locked_out():
-    """Return (bool locked, int seconds_remaining)."""
-    state = _load_lockout_state()
-    remaining = int(state.get("locked_until", 0) - time.time())
+    """Return (bool locked, int seconds_remaining). Looks at root's state
+    (sudo/login checks) and the calling uid's own state (lock screen)."""
+    locked_until = 0
+    for uid in {0, os.geteuid()}:
+        state = _read_state_file(uid) or {}
+        locked_until = max(locked_until, state.get("locked_until", 0))
+    remaining = int(locked_until - time.time())
     if remaining > 0:
         return True, remaining
     return False, 0
@@ -202,5 +251,12 @@ def is_locked_out():
 def clear_lockout():
     """Manually clear a cooldown (used by `sudo visagate enable`, so
     re-enabling after tuning thresholds doesn't leave you locked out from
-    the tuning attempts themselves)."""
+    the tuning attempts themselves). As root this clears every user's
+    cooldown file, not just root's."""
     _with_lockout_lock(lambda: _save_lockout_state({"failures": 0, "locked_until": 0}))
+    if os.geteuid() == 0:
+        for path in glob.glob(os.path.join(LOCKOUT_DIR, "lockout-*.json")):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass

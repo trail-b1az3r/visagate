@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.2.7 -- security fixes and Howdy-style guards
+
+**Security fixes**
+- With `require_both` on, a camera stream that never saw a face used to
+  be skipped, so a phone screen or photo (dark on the IR camera) let the
+  RGB camera decide alone. That stream now fails the check. Opt back in
+  with `recognition.allow_missing_stream: true` if you accept the risk.
+- Face auth is skipped for SSH sessions (`guards.abort_if_ssh`, on by
+  default). Before, someone with your SSH login could run `sudo` and pass
+  on the face of whoever sat at the machine.
+- `PAM_USER` is now checked against real accounts and a plain-name
+  pattern before it is used in a model file path (blocks `../` names typed
+  at a login prompt).
+- Lockout state is per-uid (`/run/visagate/lockout-<uid>.json`) and only
+  trusted when owned by that uid. Before, one world-writable file let any
+  local user reset or trip everyone's cooldown.
+- Log and lock files are chmodded and opened without following symlinks.
+- PIN check uses a constant-time compare.
+- PAM log lines strip control characters from user/service names.
+
+**Fixes**
+- The camera lock file was created 0600 by root on the first sudo check,
+  so the lock screen (running as you) fell back to password until reboot.
+- PKGBUILD pointed at a v0.2.6 tag that never existed; versions are now
+  0.2.7 everywhere and the tag is pushed.
+- Install URLs moved from the old minerofthesoal account to trail-b1az3r.
+
+**Howdy-style additions** (ideas from Howdy's late-2026 updates, written
+for Visagate's pam_exec design)
+- `guards.abort_if_lid_closed` (on by default): skip when the lid is shut.
+- `recognition.dark_threshold` (default 60): frames darker than this are
+  ignored instead of being matched.
+- Ctrl+C at the prompt stops the face check at once and goes to the
+  password prompt without counting as a failure.
+- OpenBLAS/OpenMP capped to one thread during a check.
+
 ## v0.2.4 -- renamed to Visagate
 
 **Renamed the whole project from FaceGate to Visagate.** Turns out

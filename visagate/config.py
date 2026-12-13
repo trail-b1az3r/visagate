@@ -71,6 +71,27 @@ DEFAULTS = {
         # accept. Lower this if you're sitting far from the camera and
         # enrollment/recognition can't find a face at all.
         "min_face_size": 80,
+        # v0.2.7 security fix. When require_both is on, a configured stream
+        # that never sees a face now FAILS the check instead of being
+        # skipped. Before, a phone screen or photo (which shows up dark
+        # on the IR camera, so IR never detects a face) left RGB to decide
+        # alone, which defeated the whole point of the IR check. Set this
+        # to true only if you accept that risk because one camera is flaky.
+        "allow_missing_stream": False,
+        # Howdy-style (v0.2.7): frames darker than this percentage are
+        # ignored (IR emitter not lit yet, lens covered, face too far).
+        # Lower it if every attempt reports "too dark".
+        "dark_threshold": 60,
+    },
+    # Howdy-style guards (v0.2.7). Each skips face auth and falls back to
+    # the password prompt.
+    #  abort_if_ssh: the request came from an SSH session. Otherwise
+    #    someone remote with your SSH login could run sudo and pass on the
+    #    face of whoever is sitting at the machine.
+    #  abort_if_lid_closed: laptop lid is shut (camera can't see you).
+    "guards": {
+        "abort_if_ssh": True,
+        "abort_if_lid_closed": True,
     },
     # Brute-force / repeated-spoofing-attempt protection. After
     # max_failed_attempts consecutive failures (across ALL PAM contexts,

@@ -73,7 +73,7 @@ diff -ruN '--exclude=.git' a/PKGBUILD b/PKGBUILD
 -pkgdesc="Face unlock (RGB+IR) for Logitech Brio webcams via PAM, Howdy-style"
 +pkgdesc="Face unlock (RGB+IR) for Logitech webcams via PAM, Howdy-style"
  arch=('any')
- url="https://github.com/minerofthesoal/facegate"
+ url="https://github.com/trail-b1az3r/visagate"
  license=('MIT')
 diff -ruN '--exclude=.git' a/facegate/__init__.py b/facegate/__init__.py
 --- a/facegate/__init__.py	2026-07-12 04:25:05.988285644 +0000

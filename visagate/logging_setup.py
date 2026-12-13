@@ -30,6 +30,22 @@ LOG_FILE = os.path.join(LOG_DIR, "visagate.log")
 _logger = None
 
 
+def _make_shared(path):
+    """chmod 0666 without ever following a symlink (v0.2.7: a plain
+    os.chmod as root on a link planted in this world-writable dir would
+    have changed the mode of whatever it pointed at)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        st = os.fstat(fd)
+        if st.st_uid == os.geteuid() and (st.st_mode & 0o777) != 0o666:
+            os.fchmod(fd, 0o666)
+    finally:
+        os.close(fd)
+
+
 def get_logger(name="visagate"):
     global _logger
     if _logger is not None:
@@ -50,12 +66,8 @@ def get_logger(name="visagate"):
         )
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
-        if os.path.exists(LOG_FILE):
-            os.chmod(LOG_FILE, 0o666)
-        for i in range(1, 6):
-            backup = f"{LOG_FILE}.{i}"
-            if os.path.exists(backup):
-                os.chmod(backup, 0o666)
+        for path in [LOG_FILE] + [f"{LOG_FILE}.{i}" for i in range(1, 6)]:
+            _make_shared(path)
     except (PermissionError, OSError):
         # Not root, or /var/log/visagate isn't writable yet. Syslog (in
         # pam_helper._log) remains the record of truth in that case -- this
