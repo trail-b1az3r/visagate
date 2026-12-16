@@ -1,5 +1,5 @@
 function vg --description "visagate shortcut (auto-sudo for privileged subcommands)"
-    set -l needs_root autosetup enroll kde-passive-unlock enable disable set-pin set-attempts relax hf-upload uninstall doctor
+    set -l needs_root autosetup enroll kde-passive-unlock enable disable set-pin set-attempts relax uninstall doctor
 
     if test (count $argv) -eq 0
         visagate

@@ -57,21 +57,14 @@ def _detector():
     return clf
 
 
-def _grab_faces(device_path, num_samples, timeout, min_face_size=80, verbose=True, collect_raw=False, max_raw=8):
+def _grab_faces(device_path, num_samples, timeout, min_face_size=80, verbose=True):
     """Capture up to `num_samples` face crops for training.
-
-    If `collect_raw` is True, also returns up to `max_raw` (full_frame,
-    bbox) pairs alongside the training crops -- used only by the optional
-    Hugging Face backup feature (v0.2.1) to have something to blur and
-    upload; the training crops themselves (grayscale, tightly cropped)
-    are never uploaded anywhere.
     """
     cap = cv2.VideoCapture(device_path, cv2.CAP_V4L2)
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open camera device {device_path}")
     detector = _detector()
     faces = []
-    raw_samples = []
     frames_read = 0
     detections_seen = 0
     start = time.time()
@@ -91,8 +84,6 @@ def _grab_faces(device_path, num_samples, timeout, min_face_size=80, verbose=Tru
             for (x, y, w, h) in detected:
                 crop = cv2.resize(gray[y : y + h, x : x + w], (200, 200))
                 faces.append(crop)
-                if collect_raw and len(raw_samples) < max_raw:
-                    raw_samples.append((frame.copy(), (x, y, w, h)))
                 break
             if verbose and time.time() - last_report > 2:
                 print(
@@ -110,7 +101,7 @@ def _grab_faces(device_path, num_samples, timeout, min_face_size=80, verbose=Tru
             f"Move closer to the camera, improve lighting, or lower "
             f"recognition.min_face_size in /etc/visagate/config.json (currently {min_face_size})."
         )
-    return faces, raw_samples
+    return faces
 
 
 MIN_SAMPLES = 5
@@ -132,7 +123,7 @@ def _train_or_update(path, faces, append=False):
 
 
 def enroll_user(username, rgb_device, ir_device, samples=25, timeout=25, append=False,
-                 extra_cameras=None, collect_for_upload=False):
+                 extra_cameras=None):
     """Capture face samples from whichever device(s) are configured and
     train + save an LBPH model per stream. Returns a summary dict.
 
@@ -161,12 +152,6 @@ def enroll_user(username, rgb_device, ir_device, samples=25, timeout=25, append=
     `{username}_{id}.yml`, trained/updated the same way as rgb/ir but
     without the IR-fallback trick (that's specific to the primary pair).
 
-    `collect_for_upload` (v0.2.1): if True, also collects a handful of
-    raw (frame, bbox) samples per stream and returns them under the
-    `"_raw_samples"` key for the caller to optionally hand to
-    hf_upload.save_and_upload(). This function itself never uploads or
-    touches the network -- that's the caller's decision, gated on the
-    hf_upload config and done outside of enrollment's critical path.
     """
     if not rgb_device and not ir_device and not extra_cameras:
         raise RuntimeError("No camera devices configured. Run 'visagate autosetup' first.")
@@ -174,25 +159,20 @@ def enroll_user(username, rgb_device, ir_device, samples=25, timeout=25, append=
     cfg = config.load()
     min_face_size = cfg["recognition"].get("min_face_size", 80)
     result = {}
-    raw_samples = {}
 
     rgb_faces = []
     if rgb_device:
         print(f"  Capturing RGB samples from {rgb_device}...")
-        rgb_faces, rgb_raw = _grab_faces(
-            rgb_device, samples, timeout, min_face_size=min_face_size, collect_raw=collect_for_upload
+        rgb_faces = _grab_faces(
+            rgb_device, samples, timeout, min_face_size=min_face_size
         )
-        if collect_for_upload and rgb_raw:
-            raw_samples["rgb"] = rgb_raw
 
     ir_faces = []
     if ir_device:
         print(f"  Capturing IR samples from {ir_device}...")
-        ir_faces, ir_raw = _grab_faces(
-            ir_device, samples, timeout, min_face_size=min_face_size, collect_raw=collect_for_upload
+        ir_faces = _grab_faces(
+            ir_device, samples, timeout, min_face_size=min_face_size
         )
-        if collect_for_upload and ir_raw:
-            raw_samples["ir"] = ir_raw
         if len(ir_faces) < MIN_SAMPLES:
             raise RuntimeError(
                 "Not enough IR face samples captured. Make sure nothing is "
@@ -233,11 +213,9 @@ def enroll_user(username, rgb_device, ir_device, samples=25, timeout=25, append=
         cam_id = extra["id"]
         device = extra["device"]
         print(f"  Capturing '{cam_id}' samples from {device}...")
-        faces, raw = _grab_faces(
-            device, samples, timeout, min_face_size=min_face_size, collect_raw=collect_for_upload
+        faces = _grab_faces(
+            device, samples, timeout, min_face_size=min_face_size
         )
-        if collect_for_upload and raw:
-            raw_samples[cam_id] = raw
         if len(faces) < MIN_SAMPLES:
             raise RuntimeError(
                 f"Not enough face samples captured from '{cam_id}' ({device}). "
@@ -249,9 +227,6 @@ def enroll_user(username, rgb_device, ir_device, samples=25, timeout=25, append=
         _lock_down(path)
         result[f"{cam_id}_samples"] = len(faces)
         result[f"{cam_id}_appended"] = append and os.path.exists(path)
-
-    if collect_for_upload:
-        result["_raw_samples"] = raw_samples
 
     return result
 

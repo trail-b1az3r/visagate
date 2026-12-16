@@ -114,19 +114,6 @@ DEFAULTS = {
     # or "ir" (informational + picks the default threshold when one isn't
     # given). Managed via `visagate camera add/remove/list`. New in v0.2.1.
     "extra_cameras": [],
-    # Optional, OFF BY DEFAULT backup of the very first successful
-    # enrollment's face images (all configured streams, background
-    # blurred) to a Hugging Face dataset repo. Never uploads anything
-    # from later re-enrollments or `--append` sessions -- only the first
-    # time a given username is ever enrolled while this is turned on.
-    # Requires `huggingface_hub` installed and `huggingface-cli login`
-    # already run (Visagate never stores or asks for a token itself).
-    # New in v0.2.1.
-    "hf_upload": {
-        "enabled": False,
-        "repo_id": "ray0rf1re/faces",
-        "uploaded_users": [],
-    },
     # These two are always sourced from/written to the separate root-only
     # PIN_FILE (see load_pin/save_pin below), never from config.json --
     # kept here only so DEFAULTS has the keys for callers that expect them.

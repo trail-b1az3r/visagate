@@ -7,7 +7,7 @@ import shutil
 import sys
 import time
 
-from . import __version__, camera, config, hf_upload, recognizer, security
+from . import __version__, camera, config, recognizer, security
 
 PAM_MARKER = "visagate-auth"
 PAM_LINE = f"auth    sufficient   pam_exec.so quiet /usr/bin/{PAM_MARKER}\n"
@@ -159,25 +159,6 @@ def cmd_autosetup(args):
             except (ValueError, IndexError):
                 print("Invalid choice -- skipping. You can add one later with 'visagate camera add'.")
 
-    hf_enabled_this_run = False
-    print(
-        "\nOptionally back up this first enrollment's face images to your Hugging Face "
-        f"dataset repo ('{cfg['hf_upload']['repo_id']}'). This is OFF by default, uploads "
-        "ONLY this one time (never for later re-enrollments), and blurs everything outside "
-        "your face before uploading -- but it does upload real photos of your face to a "
-        "remote service. Requires 'huggingface-cli login' already done on this machine."
-    )
-    hf_answer = input("Enable this? [y/N]: ").strip().lower()
-    if hf_answer == "y":
-        if not hf_upload.is_available():
-            print("huggingface_hub isn't installed. Install it and re-run to use this:")
-            print("  pip install --break-system-packages huggingface_hub")
-        else:
-            cfg["hf_upload"]["enabled"] = True
-            config.save(cfg)
-            hf_enabled_this_run = True
-            print("Enabled. Your first enrollment below will be backed up.")
-
     answer = input("\nType 'yes' to begin face enrollment now: ").strip().lower()
     if answer != "yes":
         print("Setup paused. Run 'sudo visagate enroll' when you're ready.")
@@ -185,24 +166,7 @@ def cmd_autosetup(args):
 
     username = os.environ.get("SUDO_USER") or getpass.getuser()
     cfg = config.load()
-    already_uploaded = username in cfg["hf_upload"].get("uploaded_users", [])
-    should_collect = hf_enabled_this_run and not already_uploaded
-    result = _do_enroll(username, cfg, collect_for_upload=should_collect)
-
-    if should_collect and result.get("_raw_samples"):
-        print("\nUploading blurred enrollment images to Hugging Face...")
-        try:
-            uploaded = hf_upload.save_and_upload(
-                username, result["_raw_samples"], repo_id=cfg["hf_upload"]["repo_id"]
-            )
-            cfg = config.load()
-            cfg["hf_upload"].setdefault("uploaded_users", [])
-            if username not in cfg["hf_upload"]["uploaded_users"]:
-                cfg["hf_upload"]["uploaded_users"].append(username)
-            config.save(cfg)
-            print(f"Uploaded {len(uploaded)} image(s).")
-        except Exception as e:
-            print(f"Hugging Face upload failed (enrollment itself still succeeded): {e}")
+    _do_enroll(username, cfg)
 
     attempts_input = input(
         "\nHow many face-recognition attempts before falling back to your "
@@ -236,7 +200,7 @@ def cmd_autosetup(args):
     print("(If it doesn't recognize you, it silently falls back to your password.)")
 
 
-def _do_enroll(username, cfg, append=False, collect_for_upload=False):
+def _do_enroll(username, cfg, append=False):
     print(f"Enrolling face for user '{username}'.")
     if append:
         print("Appending new samples to the existing model (previous samples are kept).")
@@ -248,12 +212,11 @@ def _do_enroll(username, cfg, append=False, collect_for_upload=False):
             cfg["camera"]["ir_device"],
             append=append,
             extra_cameras=cfg.get("extra_cameras", []),
-            collect_for_upload=collect_for_upload,
         )
     except RuntimeError as e:
         print(f"Enrollment failed: {e}")
         sys.exit(1)
-    printable = {k: v for k, v in result.items() if k != "_raw_samples"}
+    printable = dict(result)
     print(f"Enrollment complete: {printable}")
     if result.get("rgb_used_ir_fallback"):
         print(
@@ -587,11 +550,6 @@ def cmd_status(args):
     print(f"Require all detecting streams to match: {cfg['recognition']['require_both']}")
     print(f"Max attempts before password fallback: {cfg['recognition']['max_attempts']}")
     print(f"PIN set:      {bool(cfg.get('pin_hash'))}")
-    hf = cfg.get("hf_upload", {})
-    print(
-        f"Hugging Face upload: enabled={hf.get('enabled', False)} repo={hf.get('repo_id')} "
-        f"already-uploaded-users={hf.get('uploaded_users', [])}"
-    )
     enrolled = []
     if os.path.isdir(config.MODEL_DIR):
         for fn in sorted(os.listdir(config.MODEL_DIR)):
@@ -681,27 +639,6 @@ def cmd_camera_remove(args):
     config.save(cfg)
     print(f"Removed camera '{cam_id}' from config. Model files under {config.MODEL_DIR} "
           f"matching '*_{cam_id}.yml' are left in place -- delete manually if you want them gone.")
-
-
-def cmd_hf_upload(args):
-    require_root()
-    cfg = config.load()
-    if args.state == "on":
-        if not hf_upload.is_available():
-            print("huggingface_hub isn't installed. Install it first:")
-            print("  pip install --break-system-packages huggingface_hub")
-            print("...and make sure you're logged in: huggingface-cli login")
-            sys.exit(1)
-        cfg["hf_upload"]["enabled"] = True
-        config.save(cfg)
-        print("Hugging Face upload enabled.")
-        print("This only ever uploads images from a user's very first successful enrollment --")
-        print("run 'sudo visagate enroll' for any username not yet in hf_upload.uploaded_users")
-        print("(check with 'visagate status') to trigger it; later --append sessions never upload.")
-    else:
-        cfg["hf_upload"]["enabled"] = False
-        config.save(cfg)
-        print("Hugging Face upload disabled.")
 
 
 def cmd_uninstall(args):
@@ -934,13 +871,6 @@ def main():
     p = cam_sub.add_parser("remove", help="Remove a camera by id ('rgb' and 'ir' clear the primary pair)")
     p.add_argument("id")
     p.set_defaults(func=cmd_camera_remove)
-
-    p = sub.add_parser(
-        "hf-upload",
-        help="Enable/disable optional first-enrollment backup to your Hugging Face dataset repo",
-    )
-    p.add_argument("state", choices=["on", "off"])
-    p.set_defaults(func=cmd_hf_upload)
 
     p = sub.add_parser(
         "kde-passive-unlock",

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.8 -- Hugging Face upload removed
+
+- Removed the optional Hugging Face backup of enrollment photos: the
+  `hf-upload` command, the `autosetup` prompt, the `hf_upload` config
+  block and the code that kept full camera frames during enrollment.
+  Visagate no longer sends anything off the machine. An old `hf_upload`
+  entry in `/etc/visagate/config.json` is ignored.
+
 ## v0.2.7 -- security fixes and Howdy-style guards
 
 **Security fixes**

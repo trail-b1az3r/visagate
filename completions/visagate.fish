@@ -1,6 +1,6 @@
 complete -c visagate -f
 
-set -l commands autosetup enroll test diag doctor log enable disable set-pin set-attempts relax camera hf-upload kde-passive-unlock status uninstall
+set -l commands autosetup enroll test diag doctor log enable disable set-pin set-attempts relax camera kde-passive-unlock status uninstall
 
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a autosetup -d "Detect camera, enroll face, wire up PAM"
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a enroll -d "(Re)register a face"
@@ -15,7 +15,6 @@ complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a status -d
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a set-attempts -d "Set attempts before password fallback"
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a relax -d "Loosen matching thresholds"
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a camera -d "Manage cameras beyond the primary pair"
-complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a hf-upload -d "Optional first-enrollment Hugging Face backup"
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a kde-passive-unlock -d "EXPERIMENTAL: proactive KDE unlock"
 complete -c visagate -n "not __fish_seen_subcommand_from $commands" -a uninstall -d "Remove PAM integration"
 
@@ -29,7 +28,6 @@ complete -c visagate -n "__fish_seen_subcommand_from relax" -l ir-threshold -x
 complete -c visagate -n "__fish_seen_subcommand_from relax" -l min-face-size -x
 
 complete -c visagate -n "__fish_seen_subcommand_from set-attempts" -x
-complete -c visagate -n "__fish_seen_subcommand_from hf-upload" -a "on off"
 complete -c visagate -n "__fish_seen_subcommand_from kde-passive-unlock" -a "on off"
 
 set -l camera_subcommands list add remove

@@ -39,13 +39,6 @@ line in the stack" (i.e. your normal password prompt).
 - Gives up and falls back to your normal password after a configurable
   number of failed recognition attempts (`visagate set-attempts N`,
   default 2) -- it won't sit there indefinitely retrying.
-- **Optional Hugging Face backup (v0.2.1, OFF by default):**
-  `visagate hf-upload on` lets a user's very first successful enrollment
-  (never later `--append` re-enrollments) be backed up -- background
-  blurred outside the detected face -- to a Hugging Face dataset repo
-  (default `ray0rf1re/faces`). Needs `huggingface_hub` installed and
-  `huggingface-cli login` already done; Visagate never stores or asks for
-  a token. See the security note in that section below before turning it on.
 - CLI (`visagate`) for setup, enrollment, testing, enabling/disabling.
 - Disabling or uninstalling requires your real account password **or** a
   separate Visagate PIN you set during setup. This check runs through its
@@ -71,10 +64,9 @@ sudo visagate autosetup
 `autosetup` will:
 1. Find and classify your primary camera's RGB/IR streams.
 2. Offer to add a second camera (e.g. a C930) if one's detected and unused.
-3. Offer the optional, off-by-default Hugging Face backup (see above).
-4. Ask you to type `yes` before capturing your face.
-5. Ask you to set a PIN for disabling later.
-6. Show you the exact PAM line it wants to add to `/etc/pam.d/sudo` (and
+3. Ask you to type `yes` before capturing your face.
+4. Ask you to set a PIN for disabling later.
+5. Show you the exact PAM line it wants to add to `/etc/pam.d/sudo` (and
    `/etc/pam.d/login`/greeter services if present), take a timestamped
    backup of each file, and ask for confirmation before touching it.
 
@@ -92,7 +84,6 @@ sudo visagate relax              # loosen thresholds if legitimate matches keep 
 visagate camera list             # show all configured cameras
 sudo visagate camera add [--device PATH] [--id NAME] [--kind rgb|ir]
 sudo visagate camera remove ID   # 'rgb'/'ir' clear the primary pair; other ids drop an extra camera
-sudo visagate hf-upload on|off   # optional first-enrollment-only Hugging Face backup
 sudo visagate kde-passive-unlock on|off  # EXPERIMENTAL: proactive no-Enter KDE unlock, see below
 visagate status                  # show current config
 visagate diag                    # probe cameras: frames read, brightness, face-detection rate
@@ -117,25 +108,6 @@ extra camera) must match (`recognition.require_both`, despite the name,
 now applies to however many streams are configured). Set it to `false` in
 `/etc/visagate/config.json` if you'd rather any one matching stream be
 enough.
-
-## Optional Hugging Face backup
-
-`visagate hf-upload on` turns on a one-time-per-user backup of enrollment
-images to a Hugging Face dataset repo (default `ray0rf1re/faces`):
-
-```bash
-huggingface-cli login             # do this first -- Visagate never stores a token
-sudo visagate hf-upload on
-sudo visagate enroll              # first-ever enrollment for this user gets uploaded
-```
-
-**Security/privacy note:** this uploads real photos of your face to a
-remote repository. Blurring everything outside the detected face bounding
-box reduces incidental background exposure, but it is not anonymization --
-if the target repo is public, your face is public. It's off by default for
-this reason, only ever fires once per username no matter how many times
-you re-run `enroll --append` afterward, and `autosetup` asks explicitly
-rather than assuming yes.
 
 ## Tuning
 
